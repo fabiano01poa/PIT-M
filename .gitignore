@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.local
+*.local
+__pycache__/
+
+# Planilha baixada pra conferência (extração, tabelão de oficinas): é dado da
+# operação, não código — nunca vai pro repositório.
+*.xlsx
+*.xls

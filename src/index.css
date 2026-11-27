@@ -1,0 +1,263 @@
+@import "tailwindcss";
+
+@variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens de design do PIT-M — os mesmos valores usados no canvas de design
+ * (claude.ai/code/artifact/37237908-078e-4f6b-89a5-6ccb7027b9c8). O tema muda
+ * sozinho quando a classe .dark entra/sai de <html>; os componentes usam as
+ * classes utilitárias abaixo (bg-surface, text-text-muted, etc.) e nunca hex direto.
+ */
+:root {
+  --bg: #F5F7FB;
+  --sidebar: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-alt: #F0F3FA;
+  --border: #E2E6F0;
+  --text: #12172B;
+  --text-muted: #5B6478;
+  --text-faint: #8890A6;
+  --primary: #2A5CFA;
+  --primary-hover: #1E46D6;
+  --primary-tint: #EAF0FF;
+  --success: #1A9A6B;
+  --success-tint: #E4F7EE;
+  --warning: #C98A12;
+  --warning-tint: #FDF3DF;
+  --danger: #D93A46;
+  --danger-tint: #FCE8EA;
+  --lalamove: #C85410;
+  --lalamove-tint: #FDEEE2;
+  --brand-panel: #12265E;
+
+  /*
+   * Variantes "ink": a mesma cor, escurecida só o bastante pra passar em
+   * contraste de texto pequeno. Medido, nao chutado: --warning em #C98A12 da
+   * 2.95:1 no branco e 2.67:1 no proprio tint, --success 3.57, --text-faint
+   * 3.19 e --lalamove 4.44 — todos abaixo dos 4.5:1. As de baixo dao 5.7, 5.3,
+   * 5.4, 6.3 e 4.7. Use --danger pra fundo cheio e --danger-ink pra TEXTO.
+   */
+  --danger-ink: #B32D38;
+  --warning-ink: #8A5D0A;
+  --success-ink: #0E7A52;
+  --lalamove-ink: #A8450D;
+  --text-soft: #6B7387;
+  /* Fios mais leves que --border, pra tabela sem moldura. */
+  --hairline: #ECEFF5;
+  --hairline-soft: #F3F5F9;
+}
+
+.dark {
+  --bg: #0B0E1A;
+  --sidebar: #0D1120;
+  --surface: #12162A;
+  --surface-alt: #171C33;
+  --border: #262C48;
+  --text: #EDEFF7;
+  --text-muted: #9AA3BF;
+  --text-faint: #6B7593;
+  --primary: #5B8CFF;
+  --primary-hover: #7BA1FF;
+  --primary-tint: #1B2547;
+  --success: #35C08A;
+  --success-tint: #103324;
+  --warning: #E5A93B;
+  --warning-tint: #3A2C0F;
+  --danger: #FF6B76;
+  --danger-tint: #3A1620;
+  --lalamove: #FF9A57;
+  --lalamove-tint: #3A2013;
+  --brand-panel: #0A1230;
+
+  /* No escuro as cores base ja sao claras o bastante (7.7 a 8.6:1 sobre
+     --surface), entao "ink" aqui e so um apelido estavel pra elas. */
+  --danger-ink: #FF8A94;
+  --warning-ink: #E5A93B;
+  --success-ink: #35C08A;
+  --lalamove-ink: #FF9A57;
+  --text-soft: #9AA3BF;
+  --hairline: #262C48;
+  --hairline-soft: #1C2138;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-tint: var(--primary-tint);
+  --color-success: var(--success);
+  --color-success-tint: var(--success-tint);
+  --color-warning: var(--warning);
+  --color-warning-tint: var(--warning-tint);
+  --color-danger: var(--danger);
+  --color-danger-tint: var(--danger-tint);
+  --color-lalamove: var(--lalamove);
+  --color-lalamove-tint: var(--lalamove-tint);
+  --color-brand-panel: var(--brand-panel);
+  --color-danger-ink: var(--danger-ink);
+  --color-warning-ink: var(--warning-ink);
+  --color-success-ink: var(--success-ink);
+  --color-lalamove-ink: var(--lalamove-ink);
+  --color-text-soft: var(--text-soft);
+  --color-hairline: var(--hairline);
+  --color-hairline-soft: var(--hairline-soft);
+
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Sora', 'Segoe UI', system-ui, sans-serif;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+/*
+ * O Chrome/Edge pinta campo preenchido pelo autofill com um amarelo próprio e
+ * ignora background/color do CSS — o campo fica destoando do resto da tela, e
+ * no tema escuro fica ilegível. Não dá pra sobrescrever o background direto:
+ * o único jeito é cobrir com um box-shadow interno da cor certa, e forçar a
+ * cor do texto por -webkit-text-fill-color (color sozinho não pega).
+ *
+ * A transição longa no background é o truque conhecido pro Safari, que anima
+ * de volta pro amarelo dele se a transição terminar.
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px var(--surface-alt) inset;
+  box-shadow: 0 0 0 1000px var(--surface-alt) inset;
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+@layer utilities {
+  .custom-scrollbar::-webkit-scrollbar { height: 8px; width: 8px; }
+  .custom-scrollbar::-webkit-scrollbar-track { background: var(--surface-alt); border-radius: 4px; }
+  .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+}
+
+/*
+ * react-day-picker (DatePicker.tsx e DateRangePicker.tsx): o padrão da
+ * biblioteca usa célula de dia de 44px — 7 colunas passam de 300px de largura
+ * do popover (menos os 12px de padding de cada lado), então o calendário
+ * sobra pra direita e a margem fica só à esquerda. Encolhe a célula pra caber
+ * nos 276px que sobram. O dia selecionado também vem com font-size "large"
+ * da biblioteca — bem maior que os outros números; aqui fica só um pouco
+ * maior, não destoando do resto do popover compacto.
+ */
+.rdp-root {
+  --rdp-day-width: 39px;
+  --rdp-day-height: 39px;
+  --rdp-day_button-width: 37px;
+  --rdp-day_button-height: 37px;
+}
+.rdp-selected {
+  font-size: 13.5px;
+}
+
+/*
+ * "Baixar PDF" do Manual usa window.print() em vez de biblioteca — sem
+ * dependência nova, e o texto sai selecionável/pesquisável no PDF (uma
+ * biblioteca tipo html2canvas rasteriza em imagem, perde isso). Esconde tudo
+ * menos a área marcada e deixa o conteúdo fluir sem o recorte de altura da tela.
+ */
+@media print {
+  body * { visibility: hidden; }
+  .manual-print-area, .manual-print-area * { visibility: visible; }
+  .manual-print-area { position: absolute; inset: 0; width: 100%; height: auto; overflow: visible; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+}
+
+/* ── stepper de etapas (Operação) ───────────────────────────────────────── */
+
+/* Check da etapa concluída entrando: dá a sensação de "acabei de marcar isso",
+   que é o único momento em que o stepper muda de estado. */
+@keyframes etapa-marcar {
+  from { transform: scale(.4); opacity: 0; }
+  60%  { transform: scale(1.12); opacity: 1; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+/* Halo da etapa atual: respira devagar, pra o olho achar onde está sem que
+   fique piscando na cara de quem passa 8h na tela. */
+@keyframes etapa-halo {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 26%, transparent); }
+  50%      { box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 0%, transparent); }
+}
+
+.etapa-check { animation: etapa-marcar .34s cubic-bezier(.34, 1.4, .64, 1) both; }
+.etapa-halo { animation: etapa-halo 2.6s ease-out infinite; }
+
+/*
+ * Luz que corre pela barrinha no instante em que o passo conclui. Só existe
+ * pra tornar a passagem perceptivel: a barra ja crescia da esquerda pra
+ * direita, mas com 1px de altura e 60% de opacidade ninguem via acontecer.
+ * O elemento so e montado quando o trecho vira percorrido, entao a animacao
+ * roda uma vez por transicao, sem precisar de estado nenhum no React.
+ */
+@keyframes etapa-brilho {
+  from { transform: translateX(-140%); }
+  to { transform: translateX(440%); }
+}
+.etapa-brilho {
+  background: linear-gradient(90deg, transparent,
+    color-mix(in srgb, var(--primary) 70%, white) 50%, transparent);
+  animation: etapa-brilho .75s .05s ease-out both;
+}
+
+/* Depois que os 3 passos se juntam, o aviso de rota salva entra no lugar. */
+@keyframes banner-entra {
+  from { opacity: 0; transform: scale(.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+.banner-rota-salva { animation: banner-entra .38s cubic-bezier(.2, .9, .3, 1) both; }
+
+/* Card do Kanban (Quarentena) que acabou de mudar de coluna — arrastar
+   trocava a coluna na hora, sem nenhuma transição, e o card só "pulava" de
+   um lugar pro outro. Essa "assentada" dá o feedback de que o movimento
+   realmente aconteceu. Mesmo overshoot de etapa-marcar acima, por
+   consistência de linguagem visual. */
+@keyframes card-movido {
+  from { transform: scale(.93) translateY(-8px); opacity: 0; }
+  60%  { transform: scale(1.015) translateY(0); opacity: 1; }
+  to   { transform: scale(1) translateY(0); opacity: 1; }
+}
+.card-movido { animation: card-movido .36s cubic-bezier(.34, 1.4, .64, 1) both; }
+
+/* "Soltar aqui..." do Kanban nasce e some com o drag (monta/desmonta junto
+   do estado React) — sem isso aparecia de golpe assim que o arrasto
+   começava. Reaproveita o mesmo keyframe de banner-entra, só mais rápido
+   (é um indicador de arrasto em andamento, não um aviso pra ler parado). */
+.area-de-solta { animation: banner-entra .18s cubic-bezier(.2, .9, .3, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .etapa-check, .etapa-halo, .etapa-brilho, .banner-rota-salva, .card-movido, .area-de-solta { animation: none; }
+  .banner-rota-salva { opacity: 1; }
+}
+
+/*
+ * Celular (< 768px): a Sidebar some e entra a barra inferior (NavegacaoMobile,
+ * ~64px). As telas usam `h-screen` e `p-8`/`px-8` pensando em desktop; em vez
+ * de editar cada uma, o ajuste fica aqui, só dentro de .app-com-barra, e só
+ * abaixo de md. Telas novas herdam sem fazer nada.
+ */
+@media (max-width: 767px) {
+  .app-com-barra { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .app-com-barra .h-screen { height: calc(100dvh - 64px - env(safe-area-inset-bottom, 0px)); }
+  .app-com-barra .p-8 { padding: 1rem; }
+  .app-com-barra .px-8 { padding-left: 1rem; padding-right: 1rem; }
+  .app-com-barra .pt-6 { padding-top: 1rem; }
+}
+@media (max-width: 767px) {
+  .app-com-barra .mx-8 { margin-left: 1rem; margin-right: 1rem; }
+}
