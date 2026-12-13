@@ -155,8 +155,9 @@ function Operacao() {
             ['Enviar pra Quarentena', 'O item tem um problema que o CX precisa tratar (endereço não localizado, mais de 2 tentativas, item sem solicitação...)', 'Abre um card em Quarentena com as tentativas anteriores já escritas na primeira observação. O item sai da rota'],
             ['Validar no estoque', 'Suspeita de que a peça JÁ chegou e só não foi baixada na origem', 'Tira o item da rota e cria um card em Validação estoque pra alguém conferir a prateleira'],
             ['Acionar como Lalamove', 'O ponto deve sair por Lalamove, não pelo provedor padrão', 'Vira um card em Lembretes (seção 4). Se houver lembrete aberto do mesmo cliente, o sistema pergunta se quer agrupar'],
-            ['Conciliar com o estoque', 'Vários itens que já estão fisicamente no estoque', 'O sistema sugere uma lista comparando com a planilha de estoque; você confirma e eles viram COLETADO sem abrir quarentena'],
-            ['Alterar modal', 'O sistema classificou Carro/Moto errado', 'Troca o modal do item e memoriza a decisão pra essa peça nas próximas importações'],
+            ['Excluir vários IDs', 'Muitos IDs que não devem ir pra rota de hoje (ex.: já coletados)', 'Marque os checkboxes (ou o da faixa / do topo pra marcar todos) e clique em Excluir selecionados. Escolhe o motivo uma vez e vale pra todos'],
+            ['Conciliar com o estoque', 'Vários itens que já estão fisicamente no estoque', 'O sistema procura o Item ID na planilha de estoque. Quando o ID da peça (depois do hífen no ID STOCK) é o mesmo do item, é match exato e vira COLETADO; match possível (ID em outra posição) abre um card em Validação estoque pra conferir na prateleira'],
+            ['Alterar modal', 'O sistema classificou Carro/Moto errado', 'Um clique no Carro/Moto troca na hora (clicar de novo destroca) e memoriza a decisão pra essa peça nas próximas importações'],
             ['Editar endereço', 'Endereço da solicitação veio errado', 'Corrige só aquele item (o cadastro do cliente não muda)'],
             ['Excluir (lixeira)', 'Item que não deve seguir', 'Você escolhe o motivo — veja a tabela abaixo'],
           ]}
@@ -184,7 +185,7 @@ function Operacao() {
           'Salvar rota: fecha a rota. Os itens passam a "em rota" e a rota entra no histórico e no financeiro.',
         ]} />
         <Lista itens={[
-          <>Cada item mostra o modal (Carro/Moto). Se estiver errado, corrija antes de salvar (ícone de modal) — a correção vale pras próximas importações da mesma peça.</>,
+          <>Cada item mostra o modal (Carro/Moto). Se estiver errado, corrija antes de salvar (um clique no Carro/Moto troca na hora) — a correção vale pras próximas importações da mesma peça.</>,
           <><strong>Descartar pendentes</strong> cancela tudo que está pendente daquela praça/tipo (nada some do banco, só para de aparecer). Use pra limpar uma importação que você decidiu não rotear.</>,
           <>Depois de salvar, aparece um aviso de conclusão com o número de paradas e de itens.</>,
           <>Item "em rota" só vira coletado quando <strong>some da extração seguinte</strong>. Se continuar aparecendo, a tentativa falhou e ele volta pra auditoria.</>,

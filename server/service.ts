@@ -1510,94 +1510,194 @@ export async function excluirItemDaOperacao(
   return { itemId, destino, validacaoId: id };
 }
 
+/**
+ * Excluir VÁRIOS IDs de uma vez (seleção com checkbox na auditoria) — mesmos
+ * 3 desfechos e mesmas regras de excluirItemDaOperacao, mas lendo as abas 1
+ * vez só e gravando em lote: 50 IDs um por um seriam ~150 leituras do Sheets
+ * e estourariam a cota por minuto no meio do caminho.
+ *
+ * ID que não pode sair (não está mais na auditoria/rota, ou preso num
+ * rascunho Lalamove) volta como erro só dele; o resto segue.
+ *
+ * ESTOQUE: os cards de Validação estoque (já resolvidos) são gravados ANTES
+ * de mexer nos itens — se a 2ª gravação falhar, sobra card visível, nunca
+ * item sumido sem explicação (mesma ordem do excluir individual).
+ */
+export async function excluirItensDaOperacao(
+  itemIds: string[], destino: 'CANCELADO' | 'ESTOQUE' | 'CLIENTE_MANTEVE_PECA', usuarioId: string, observacao?: string,
+) {
+  const ids = [...new Set(itemIds.map((i) => String(i ?? '').trim()).filter(Boolean))];
+  const [itens, clientes, rascunhos] = await Promise.all([
+    lerAba(ABAS.ITENS, { semCache: true }), lerAba(ABAS.CLIENTES), rascunhosLalamovePorItem(),
+  ]);
+  const porId = new Map(itens.map((i) => [i.item_id, i]));
+  const clientesPorId = indexarPor(clientes, 'cliente_id');
+
+  const resultados: { itemId: string; ok: boolean; erro?: string }[] = [];
+  const validos: Record<string, any>[] = [];
+  for (const itemId of ids) {
+    const item = porId.get(itemId);
+    if (!item) { resultados.push({ itemId, ok: false, erro: 'Item não encontrado.' }); continue; }
+    if (item.status_item !== STATUS_ITEM.AGUARDANDO_AUDITORIA && item.status_item !== STATUS_ITEM.PENDENTE) {
+      resultados.push({ itemId, ok: false, erro: 'Não está mais na auditoria nem na rota do dia.' }); continue;
+    }
+    const rascunho = rascunhos.get(itemId);
+    if (rascunho) {
+      resultados.push({ itemId, ok: false, erro: `Está no rascunho de corrida ${rascunho}.` }); continue;
+    }
+    validos.push(item);
+  }
+  if (!validos.length) return { destino, resultados };
+
+  let statusFinal: string;
+  if (destino === 'ESTOQUE') {
+    statusFinal = STATUS_ITEM.COLETADO;
+    const existentes = await lerAba(ABAS.VALIDACAO_ESTOQUE, { semCache: true });
+    const novosIds = calcularProximoId(existentes, PREFIXOS[ABAS.VALIDACAO_ESTOQUE], validos.length);
+    const obs = String(observacao || '').trim();
+    await anexar(ABAS.VALIDACAO_ESTOQUE, validos.map((item, n) => {
+      const onde = item.status_item === STATUS_ITEM.AGUARDANDO_AUDITORIA ? 'na auditoria' : 'na rota do dia';
+      return {
+        validacao_id: novosIds[n], item_id: item.item_id,
+        cliente_nome: clientesPorId.get(item.cliente_id)?.nome || item.oficina || '',
+        endereco: item.endereco_coleta || '', praca: item.praca || '',
+        peca: [item.peca, item.marca].filter(Boolean).join(' '),
+        observacao: `Excluído em lote ${onde}: peça já está no estoque, sem registro de entrada.`,
+        status: STATUS_VALIDACAO.ENCONTRADO, aberto_em: agora(), aberto_por: usuarioId,
+        resolvido_em: agora(), resolvido_por: usuarioId,
+        resultado_observacao: obs, quarentena_id: '', criado_em: agora(),
+      };
+    }));
+  } else {
+    statusFinal = destino === 'CANCELADO' ? STATUS_ITEM.CANCELADO : STATUS_ITEM.CLIENTE_MANTEVE_PECA;
+  }
+
+  await atualizarVarias(ABAS.ITENS, validos.map((item) => ({
+    linha: item.__linha,
+    patch: { status_item: statusFinal, atualizado_em: agora(), atualizado_por: usuarioId },
+  })));
+  for (const item of validos) resultados.push({ itemId: item.item_id, ok: true });
+  return { destino, resultados };
+}
+
 // ─────────────────────────────────────── conciliação com a planilha de estoque
 
 /**
  * Sugestão (nunca resolve sozinho) de quais itens aguardando auditoria já
- * estão na planilha de estoque da operação — a transportadora só não
+ * aparecem na planilha de estoque da operação — a transportadora só não
  * retornou nada ainda sobre a tentativa, então o item fica preso na
  * auditoria sem motivo.
  *
- * Tem sim um ID em comum, só que escondido: a planilha de estoque monta a
- * coluna "ID STOCK" como `{pedido}-{item_id}` quando a entrada vem de um
- * pedido do PIT-M (confirmado pelo usuário, 2026-11-17 — não documentado em
- * lugar nenhum, só convenção de quem preenche a planilha à mão). Quando bate
- * EXATO, confiança é total — é o mesmo pedido+item, não "parece ser". Por
- * isso entra primeiro e sozinho (`confianca: 'EXATA'`): se achou pelo ID,
- * nem passa pelo fallback de nome, que só confunde a revisão com candidato
- * pior do mesmo item.
+ * O match é SÓ pelo Item ID (decisão do Fabiano, 2026-12-01). O match antigo
+ * por nome de cliente foi removido: oficina recorrente sempre tinha alguma
+ * peça recebida na janela, e a sugestão "batia" com peça que não era a do
+ * item — o item virava COLETADO sem a peça estar lá.
  *
- * Esse ID não é garantido (a planilha tem ~70 mil linhas desde 2022, boa
- * parte de antes dessa convenção, ou com "ID STOCK" preenchido à mão em
- * outro formato) — pra quem não bateu, mantém o fallback antigo por nome de
- * cliente (`confianca: 'PROVAVEL'`), dentro de uma janela de dias, pra não
- * casar o item de hoje com uma entrada de estoque antiga e sem relação do
- * mesmo cliente (cliente recorrente, ou garantia que demora a negociar).
+ * EXATA: o "ID da peça" do ID STOCK — o pedaço depois do último hífen
+ * (`184609204-600003` → `600003`), ou o ID STOCK inteiro quando não tem
+ * hífen — é igual ao item_id. O número do pedido antes do hífen NÃO precisa
+ * bater (decisão do Fabiano, 2026-12-08): o item_id já identifica a peça
+ * sozinho, e pedido digitado diferente não pode esconder um match. Sem
+ * janela de datas. Na confirmação vira COLETADO direto, gravando qual ID
+ * STOCK foi usado.
  *
- * `peca` entra na resposta só pra quem revisar decidir visualmente — não é
- * filtro: é texto livre dos dois lados (frase diferente pra mesma peça),
- * então exigir que bata travaria candidato de verdade por causa da
- * redação.
+ * PROVAVEL: o item_id aparece no ID STOCK em outra posição (não no fim) —
+ * formato fora da convenção. Só vale se o recebimento estiver entre
+ * JANELA_DIAS_ANTES_CONCILIACAO dias antes e JANELA_DIAS_DEPOIS_CONCILIACAO
+ * dias depois da solicitação. Linha sem data legível entra marcada
+ * `semData`. Na confirmação NÃO vira COLETADO: abre um card de Validação de
+ * estoque pra alguém conferir na prateleira.
+ *
+ * item_id com menos de TAMANHO_MIN_ITEM_ID caracteres não entra em nenhum
+ * dos dois: ID curto ("12") bate por acaso com o fim de muito ID STOCK.
  */
-const JANELA_DIAS_CONCILIACAO_ESTOQUE = 90;
+const JANELA_DIAS_ANTES_CONCILIACAO = 2;
+const JANELA_DIAS_DEPOIS_CONCILIACAO = 30;
+const TAMANHO_MIN_ITEM_ID = 4;
+
+export type CandidatoConciliacao = {
+  idStock: string; descricao: string; marca: string; dataRecebimento: string; semData: boolean;
+};
+export type SugestaoConciliacao = {
+  itemId: string; cliente: string; peca: string; confianca: 'EXATA' | 'PROVAVEL';
+  candidatos: CandidatoConciliacao[];
+};
+
+const normalizarIdStock = (s: unknown) => String(s ?? '').toUpperCase().replace(/\s+/g, '').trim();
+/** "ID da peça" dentro do ID STOCK: o que vem depois do último hífen (ou tudo, se não tiver hífen). */
+const idDaPecaNoIdStock = (s: unknown) => {
+  const n = normalizarIdStock(s);
+  const i = n.lastIndexOf('-');
+  return i >= 0 ? n.slice(i + 1) : n;
+};
+const pedacosIdStock = (s: unknown) => String(s ?? '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+
+/** Diferença em dias (recebimento − solicitação); null se uma das datas não for legível. */
+function diasEntre(dataSolicitacao: string, dataRecebimento: string): number | null {
+  const a = paraDataISO(dataSolicitacao);
+  const b = paraDataISO(dataRecebimento);
+  if (!a || !b) return null;
+  return Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86_400_000);
+}
 
 export function sugerirConciliacaoEstoque(
   itens: { itemId: string; cliente: string; peca: string; dataSolicitacao: string; pedido: string }[],
   estoque: LinhaEstoque[],
-): { itemId: string; cliente: string; peca: string; confianca: 'EXATA' | 'PROVAVEL';
-  candidatos: { idStock: string; descricao: string; marca: string; dataRecebimento: string }[] }[] {
-  const porIdStock = new Map<string, LinhaEstoque[]>();
-  const porCliente = new Map<string, LinhaEstoque[]>();
+): SugestaoConciliacao[] {
+  const porIdDaPeca = new Map<string, LinhaEstoque[]>();
+  const porPedaco = new Map<string, LinhaEstoque[]>();
   for (const l of estoque) {
-    if (l.idStock) {
-      if (!porIdStock.has(l.idStock)) porIdStock.set(l.idStock, []);
-      porIdStock.get(l.idStock)!.push(l);
+    if (!l.idStock) continue;
+    const peca = idDaPecaNoIdStock(l.idStock);
+    if (peca) {
+      if (!porIdDaPeca.has(peca)) porIdDaPeca.set(peca, []);
+      porIdDaPeca.get(peca)!.push(l);
     }
-    if (!l.cliente) continue;
-    const chave = semAcento(l.cliente);
-    if (!porCliente.has(chave)) porCliente.set(chave, []);
-    porCliente.get(chave)!.push(l);
+    for (const p of new Set(pedacosIdStock(l.idStock))) {
+      if (!porPedaco.has(p)) porPedaco.set(p, []);
+      porPedaco.get(p)!.push(l);
+    }
   }
+  const paraCandidato = (c: LinhaEstoque): CandidatoConciliacao => ({
+    idStock: c.idStock, descricao: c.descricao, marca: c.marca, dataRecebimento: c.dataRecebimento,
+    semData: !paraDataISO(c.dataRecebimento),
+  });
 
-  const resultado: ReturnType<typeof sugerirConciliacaoEstoque> = [];
+  const resultado: SugestaoConciliacao[] = [];
   for (const item of itens) {
-    const chaveExata = item.pedido ? `${item.pedido}-${item.itemId}` : '';
-    const exatos = chaveExata ? porIdStock.get(chaveExata) : undefined;
+    const itemId = normalizarIdStock(item.itemId);
+    if (itemId.length < TAMANHO_MIN_ITEM_ID || /[^A-Z0-9]/.test(itemId)) continue;
+
+    const exatos = porIdDaPeca.get(itemId);
     if (exatos?.length) {
+      // Se houver mais de uma linha, a que bate também o pedido vem primeiro.
+      const chavePedido = item.pedido ? normalizarIdStock(`${item.pedido}-${item.itemId}`) : '';
+      const ordenados = [...exatos].sort((a, b) =>
+        Number(normalizarIdStock(b.idStock) === chavePedido) - Number(normalizarIdStock(a.idStock) === chavePedido));
       resultado.push({
         itemId: item.itemId, cliente: item.cliente, peca: item.peca, confianca: 'EXATA',
-        candidatos: exatos.map((c) => (
-          { idStock: c.idStock, descricao: c.descricao, marca: c.marca, dataRecebimento: c.dataRecebimento })),
+        candidatos: ordenados.map(paraCandidato),
       });
       continue;
     }
 
-    const doCliente = porCliente.get(semAcento(item.cliente)) || [];
-    if (!doCliente.length) continue;
-    const dataItemISO = paraDataISO(item.dataSolicitacao);
-    const candidatos = doCliente.filter((l) => {
-      const dataRecebISO = paraDataISO(l.dataRecebimento);
-      // Sem uma das 2 datas pra comparar, não dá pra aplicar a janela — entra
-      // como candidato de qualquer jeito, melhor sobrar pra revisão humana
-      // decidir do que nunca sugerir por falta de dado.
-      if (!dataItemISO || !dataRecebISO) return true;
-      const dias = Math.abs((new Date(`${dataRecebISO}T00:00:00Z`).getTime()
-        - new Date(`${dataItemISO}T00:00:00Z`).getTime()) / 86_400_000);
-      return dias <= JANELA_DIAS_CONCILIACAO_ESTOQUE;
+    const candidatos = (porPedaco.get(itemId) || []).filter((l) => {
+      const dias = diasEntre(item.dataSolicitacao, l.dataRecebimento);
+      if (dias === null) return true; // sem data legível: entra marcado semData
+      return dias >= -JANELA_DIAS_ANTES_CONCILIACAO && dias <= JANELA_DIAS_DEPOIS_CONCILIACAO;
     });
     if (!candidatos.length) continue;
     resultado.push({
       itemId: item.itemId, cliente: item.cliente, peca: item.peca, confianca: 'PROVAVEL',
-      candidatos: candidatos.map((c) => (
-        { idStock: c.idStock, descricao: c.descricao, marca: c.marca, dataRecebimento: c.dataRecebimento })),
+      candidatos: candidatos.map(paraCandidato),
     });
   }
   return resultado;
 }
 
-export async function sugerirConciliacaoEstoqueAuditoria(praca?: string) {
+export async function sugerirConciliacaoEstoqueAuditoria(praca?: string, opts: { semCache?: boolean } = {}) {
   const [itens, clientes, estoque] = await Promise.all([
-    lerAba(ABAS.ITENS), lerAba(ABAS.CLIENTES), lerPlanilhaEstoque(),
+    lerAba(ABAS.ITENS, opts), lerAba(ABAS.CLIENTES), lerPlanilhaEstoque(opts),
   ]);
   const clientesPorId = indexarPor(clientes, 'cliente_id');
   const aguardando = itens.filter((i) =>
@@ -1612,19 +1712,51 @@ export async function sugerirConciliacaoEstoqueAuditoria(praca?: string) {
   return sugerirConciliacaoEstoque(entrada, estoque);
 }
 
+const descreverCandidato = (c: CandidatoConciliacao) =>
+  `ID STOCK ${c.idStock}${c.descricao ? ` (${c.descricao}${c.marca ? ` ${c.marca}` : ''})` : ''}` +
+  (c.dataRecebimento ? `, recebido em ${c.dataRecebimento}` : ', sem data de recebimento');
+
 /**
- * Aplica a conciliação nos itens que a revisão confirmou — reaproveita
- * 100% o mesmo caminho do "Excluir > já está no estoque" manual
- * (excluirItemDaOperacao), só que em lote: item vira COLETADO direto, sem
- * quarentena, com o motivo gravado em validacao_estoque já resolvida. Erro
- * num item não derruba os outros — cada um some ou fica, por conta própria.
+ * Aplica a conciliação nos itens que a revisão confirmou. Não confia no que
+ * a tela mandou: recalcula as sugestões na hora (leitura fresca) e só aceita
+ * o par item + ID STOCK que ainda aparece lá — e é o recálculo, não a tela,
+ * que decide o desfecho:
+ *
+ * EXATA → mesmo caminho do "Excluir > já está no estoque"
+ * (excluirItemDaOperacao): item vira COLETADO, com o ID STOCK usado gravado
+ * no resultado da validação (dá pra auditar/desfazer depois).
+ *
+ * PROVAVEL → abre card de Validação de estoque (enviarItemParaValidacaoEstoque)
+ * com o ID STOCK candidato na observação: alguém confere na prateleira e lá
+ * decide COLETADO (achou) ou Quarentena (não achou).
+ *
+ * Erro num item não derruba os outros.
  */
-export async function conciliarEstoqueAuditoria(itemIds: string[], usuarioId: string) {
-  const resultados: { itemId: string; ok: boolean; erro?: string }[] = [];
-  for (const itemId of itemIds) {
+export async function conciliarEstoqueAuditoria(
+  selecao: { itemId: string; idStock?: string }[], usuarioId: string,
+) {
+  const sugestoes = await sugerirConciliacaoEstoqueAuditoria(undefined, { semCache: true });
+  const porItem = new Map(sugestoes.map((s) => [s.itemId, s]));
+  const resultados: { itemId: string; ok: boolean; destino?: 'COLETADO' | 'VALIDACAO_ESTOQUE'; erro?: string }[] = [];
+  for (const { itemId, idStock } of selecao) {
     try {
-      await excluirItemDaOperacao(itemId, 'ESTOQUE', usuarioId, 'Conciliado automaticamente com a planilha de estoque.');
-      resultados.push({ itemId, ok: true });
+      const sug = porItem.get(itemId);
+      if (!sug) throw new Error('Esse item não bate mais com a planilha de estoque (ou já saiu da auditoria).');
+      const cand = idStock
+        ? sug.candidatos.find((c) => normalizarIdStock(c.idStock) === normalizarIdStock(idStock))
+        : sug.candidatos[0];
+      if (!cand) throw new Error(`O ID STOCK ${idStock} não é mais candidato pra esse item.`);
+
+      if (sug.confianca === 'EXATA') {
+        await excluirItemDaOperacao(itemId, 'ESTOQUE', usuarioId,
+          `Conciliado com a planilha de estoque — match exato: ${descreverCandidato(cand)}.`);
+        resultados.push({ itemId, ok: true, destino: 'COLETADO' });
+      } else {
+        await enviarItemParaValidacaoEstoque(itemId, usuarioId,
+          `Conciliação com a planilha de estoque (match possível pelo Item ID): ${descreverCandidato(cand)}. ` +
+          'Conferir na prateleira antes de dar como encontrada.');
+        resultados.push({ itemId, ok: true, destino: 'VALIDACAO_ESTOQUE' });
+      }
     } catch (err: any) {
       resultados.push({ itemId, ok: false, erro: err?.message || 'Falha ao conciliar.' });
     }

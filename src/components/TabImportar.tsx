@@ -121,9 +121,11 @@ function MenuLinha({ itemId, ocupado, aberto, aoAlternar, aoLalamove, aoExcluir 
  */
 function LinhaAuditoria({
   item, sugerida, corMotivo, ocupado, menuAberto, aoAlternarMenu,
-  aoLalamove, aoValidarEstoque, aoQuarentena, aoExcluir,
+  aoLalamove, aoValidarEstoque, aoQuarentena, aoExcluir, marcado, aoMarcar,
 }: {
   item: ItemRota;
+  marcado: boolean;
+  aoMarcar: () => void;
   sugerida: 'QUARENTENA' | 'ESTOQUE' | null;
   corMotivo: string;
   ocupado: boolean;
@@ -169,7 +171,12 @@ function LinhaAuditoria({
   );
 
   return (
-    <tr className="border-t border-hairline-soft align-top hover:bg-surface-alt/40 transition-colors">
+    <tr className={`border-t border-hairline-soft align-top transition-colors ${
+      marcado ? 'bg-primary-tint/30' : 'hover:bg-surface-alt/40'}`}>
+      <td className="pl-3 pr-0 py-3">
+        <input type="checkbox" checked={marcado} onChange={aoMarcar} disabled={ocupado}
+          aria-label={`Selecionar ID ${item.itemId}`} className="mt-1 w-4 h-4 accent-primary cursor-pointer" />
+      </td>
       <td className="px-3 py-3">
         <div className="text-[13.5px] font-bold truncate" title={item.cliente}>{item.cliente}</div>
         <div className="text-[12px] text-text-soft truncate"
@@ -246,6 +253,11 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
   const [erro, setErro] = useState('');
   const [alvo, setAlvo] = useState<ItemRota | null>(null);
   const [alvoExclusao, setAlvoExclusao] = useState<ItemRota | null>(null);
+  // Seleção com checkbox pra excluir vários IDs de uma vez (ex.: 50 que já
+  // foram coletados e só precisam sair da rota de hoje).
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [excluindoLote, setExcluindoLote] = useState(false);
+  const [avisoLote, setAvisoLote] = useState('');
   const [transferindo, setTransferindo] = useState<string | null>(null);
   // Pergunta se quer agrupar antes de criar o lembrete — ver
   // buscarLembretesAbertosPorCliente em service.ts.
@@ -275,7 +287,7 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
     }
   };
 
-  useEffect(() => { carregar(); }, [praca]);
+  useEffect(() => { carregar(); setSelecionados(new Set()); setAvisoLote(''); }, [praca]);
 
   // Dentro de cada faixa, o mais acionado primeiro: o pior caso aparece no
   // topo do grupo, sem precisar rolar atrás dele.
@@ -316,7 +328,27 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
 
   const removerDaLista = (itemId: string) => {
     setItens((prev) => prev.filter((i) => i.itemId !== itemId));
+    setSelecionados((prev) => {
+      if (!prev.has(itemId)) return prev;
+      const proximo = new Set(prev);
+      proximo.delete(itemId);
+      return proximo;
+    });
   };
+
+  const alternarSelecao = (itemId: string) => setSelecionados((prev) => {
+    const proximo = new Set(prev);
+    if (proximo.has(itemId)) proximo.delete(itemId); else proximo.add(itemId);
+    return proximo;
+  });
+  // Marca/desmarca um grupo inteiro (faixa ou a lista toda): se todos já
+  // estão marcados desmarca, senão marca os que faltam.
+  const alternarGrupo = (ids: string[]) => setSelecionados((prev) => {
+    const proximo = new Set(prev);
+    const todos = ids.length > 0 && ids.every((id) => proximo.has(id));
+    for (const id of ids) { if (todos) proximo.delete(id); else proximo.add(id); }
+    return proximo;
+  });
 
   // Item fora de abrangência do provedor padrão (ex. É Pra Já não cobre o
   // endereço) — sai da auditoria e vira um card em Operação > Lembretes. Não
@@ -434,6 +466,28 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
       {carregando && <p className="text-sm text-text-muted mt-5">Carregando relação da rota...</p>}
       {erro && <div className="mt-5 px-3 py-2 rounded-lg bg-danger-tint text-danger-ink text-sm">{erro}</div>}
 
+      {avisoLote && (
+        <div className="mt-5 px-3 py-2 rounded-lg bg-success-tint text-success-ink text-sm flex items-center gap-2">
+          <span className="flex-1">{avisoLote}</span>
+          <button onClick={() => setAvisoLote('')} aria-label="Fechar aviso"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      {/* Barra da seleção: fica grudada no topo enquanto rola a lista, pra
+          dar pra marcar 50 linhas e excluir sem voltar lá em cima. */}
+      {selecionados.size > 0 && (
+        <div className="hidden md:flex sticky top-0 z-20 mt-5 items-center gap-3 px-4 py-2.5 rounded-xl border border-primary/30 bg-surface shadow-sm">
+          <span className="text-[13px] font-bold">{selecionados.size} ID(s) selecionado(s)</span>
+          <button onClick={() => setSelecionados(new Set())}
+            className="text-[12.5px] font-semibold text-text-muted hover:text-text">Limpar seleção</button>
+          <span className="flex-1" />
+          <button onClick={() => setExcluindoLote(true)}
+            className="h-9 px-3.5 rounded-[10px] bg-danger text-white text-[13px] font-bold flex items-center gap-2 hover:opacity-90">
+            <Trash2 className="w-4 h-4" /> Excluir selecionados
+          </button>
+        </div>
+      )}
+
       {/* Sem card e sem moldura: a tabela mora direto na página. O único fio
           forte é o do cabeçalho; o resto separa com o fio mais leve. */}
       {!carregando && !erro && todosItens.length > 0 && (
@@ -444,6 +498,7 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
               elástica porque é o que esta tela existe pra mostrar. */}
           <table className="w-full min-w-[1100px] table-fixed border-collapse text-left">
             <colgroup>
+              <col className="w-[36px]" />
               <col className="w-[300px]" />
               <col className="w-[104px]" />
               <col className="w-[104px]" />
@@ -452,6 +507,16 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
             </colgroup>
             <thead>
               <tr className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-text-soft">
+                <th className="pl-3 pr-0 pb-2.5 border-b border-hairline">
+                  <input type="checkbox" aria-label="Selecionar todos os IDs da auditoria"
+                    checked={todosItens.length > 0 && todosItens.every((i) => selecionados.has(i.itemId))}
+                    ref={(el) => {
+                      if (el) el.indeterminate = selecionados.size > 0
+                        && !todosItens.every((i) => selecionados.has(i.itemId));
+                    }}
+                    onChange={() => alternarGrupo(todosItens.map((i) => i.itemId))}
+                    className="w-4 h-4 accent-primary cursor-pointer" />
+                </th>
                 <th className="px-3 pb-2.5 font-bold border-b border-hairline">Cliente</th>
                 <th className="px-3 pb-2.5 font-bold border-b border-hairline">ID</th>
                 <th className="px-3 pb-2.5 font-bold border-b border-hairline whitespace-nowrap">Última rota</th>
@@ -465,6 +530,16 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
                 return (
                   <Fragment key={faixa.chave}>
                     <tr>
+                      <td className="pl-3 pr-0 pt-5 pb-2 align-middle">
+                        <input type="checkbox" aria-label={`Selecionar todos de ${faixa.rotulo}`}
+                          checked={faixa.itens.every((i) => selecionados.has(i.itemId))}
+                          ref={(el) => {
+                            if (el) el.indeterminate = faixa.itens.some((i) => selecionados.has(i.itemId))
+                              && !faixa.itens.every((i) => selecionados.has(i.itemId));
+                          }}
+                          onChange={() => alternarGrupo(faixa.itens.map((i) => i.itemId))}
+                          className="w-4 h-4 accent-primary cursor-pointer" />
+                      </td>
                       <td colSpan={5} className="px-3 pt-5 pb-2">
                         <button onClick={() => alternarFaixa(faixa.chave)} aria-expanded={!fechada}
                           className="flex items-center gap-2.5 text-left">
@@ -489,7 +564,9 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
                         aoLalamove={() => iniciarAcionarComoLalamove(item)}
                         aoValidarEstoque={() => validarNoEstoque(item.itemId)}
                         aoQuarentena={() => setAlvo(item)}
-                        aoExcluir={() => setAlvoExclusao(item)} />
+                        aoExcluir={() => setAlvoExclusao(item)}
+                        marcado={selecionados.has(item.itemId)}
+                        aoMarcar={() => alternarSelecao(item.itemId)} />
                     ))}
                   </Fragment>
                 );
@@ -617,6 +694,24 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
         <ModalEnviarQuarentena item={alvo} onFechar={() => setAlvo(null)} onEnviado={() => { removerDaLista(alvo.itemId); setAlvo(null); }} />
       )}
 
+      {excluindoLote && (
+        <ModalExcluirItem origem="AUDITORIA"
+          itens={todosItens.filter((i) => selecionados.has(i.itemId)).map((i) => ({ itemId: i.itemId, cliente: i.cliente }))}
+          onFechar={() => setExcluindoLote(false)}
+          onExcluido={(destino, excluidos) => {
+            excluidos.forEach(removerDaLista);
+            aoTransferir?.();
+            const como = destino === 'ESTOQUE' ? 'dados como já no estoque (coletados)'
+              : destino === 'CLIENTE_MANTEVE_PECA' ? 'saíram: cliente ficou com a peça'
+              : 'cancelados (não contam como coletados)';
+            setAvisoLote(`${excluidos.length} ID(s) ${como}.`);
+            // Se todos saíram, fecha; se algum falhou, o modal segue aberto mostrando qual.
+            const sobra = [...selecionados].filter((id) => !excluidos.includes(id));
+            setSelecionados(new Set(sobra));
+            if (!sobra.length) setExcluindoLote(false);
+          }} />
+      )}
+
       {alvoExclusao && (
         <ModalExcluirItem item={alvoExclusao} origem="AUDITORIA" onFechar={() => setAlvoExclusao(null)}
           onExcluido={() => { removerDaLista(alvoExclusao.itemId); setAlvoExclusao(null); aoTransferir?.(); }} />
@@ -652,18 +747,25 @@ export function CardAuditoria({ praca, onAprovado, aoTransferir }: {
 
 /**
  * Revisão antes de aplicar a conciliação com a planilha de estoque — nunca
- * resolve sozinho. Dois grupos, por confiança (ver sugerirConciliacaoEstoque
- * no service): "Match exato" bateu pedido+item_id com o ID STOCK da planilha
- * de estoque, vem pré-marcado pra confirmar em lote num clique só; "Possível"
- * é só o nome do cliente batendo, vem desmarcado — exige olhar a peça antes
- * de marcar.
+ * resolve sozinho. O match é só pelo Item ID (ver sugerirConciliacaoEstoque
+ * no service), em dois grupos:
+ * - "Match exato" (ID da peça no ID STOCK = item_id): vem marcado; confirmar dá o
+ *   item como COLETADO, gravando qual ID STOCK foi usado.
+ * - "Possível" (item_id aparece no ID STOCK em outro formato, dentro da
+ *   janela de dias): vem desmarcado; confirmar NÃO baixa o item — abre um
+ *   card em Operação > Validação estoque pra alguém conferir na prateleira.
+ * Com mais de 1 linha candidata, a pessoa escolhe qual é a peça.
  */
 function ModalConciliarEstoque({ sugestoes, onFechar, onConciliado }: {
   sugestoes: SugestaoConciliacaoEstoque[]; onFechar: () => void; onConciliado: (itemIds: string[]) => void;
 }) {
   const exatas = sugestoes.filter((s) => s.confianca === 'EXATA');
   const provaveis = sugestoes.filter((s) => s.confianca !== 'EXATA');
+  const porItem = new Map(sugestoes.map((s) => [s.itemId, s]));
   const [selecionados, setSelecionados] = useState<Set<string>>(() => new Set(exatas.map((s) => s.itemId)));
+  // ID STOCK escolhido por item (começa no 1º candidato).
+  const [escolhido, setEscolhido] = useState<Record<string, string>>(
+    () => Object.fromEntries(sugestoes.map((s) => [s.itemId, s.candidatos[0]?.idStock || ''])));
   const [aplicando, setAplicando] = useState(false);
   const [erro, setErro] = useState('');
 
@@ -673,19 +775,23 @@ function ModalConciliarEstoque({ sugestoes, onFechar, onConciliado }: {
     return proximo;
   });
 
+  const qtdColetado = [...selecionados].filter((id) => porItem.get(id)?.confianca === 'EXATA').length;
+  const qtdValidacao = selecionados.size - qtdColetado;
+
   const confirmar = async () => {
-    const ids = [...selecionados];
-    if (!ids.length) { onFechar(); return; }
+    const itens = [...selecionados].map((itemId) => ({ itemId, idStock: escolhido[itemId] || '' }));
+    if (!itens.length) { onFechar(); return; }
     setAplicando(true);
     setErro('');
     try {
-      const r: any = await Api.conciliarEstoqueAuditoria(ids);
+      const r: any = await Api.conciliarEstoqueAuditoria(itens);
       const resultado: { itemId: string; ok: boolean; erro?: string }[] = r.data || [];
       const resolvidos = resultado.filter((x) => x.ok).map((x) => x.itemId);
       const falharam = resultado.filter((x) => !x.ok);
       onConciliado(resolvidos);
       if (falharam.length) {
-        setErro(`${falharam.length} item(ns) não conciliaram: ${falharam.map((f) => f.itemId).join(', ')}`);
+        setErro(`${falharam.length} item(ns) não conciliaram: ${falharam.map((f) => `${f.itemId} (${f.erro || 'erro'})`).join('; ')}`);
+        setSelecionados((prev) => new Set([...prev].filter((id) => falharam.some((f) => f.itemId === id))));
       } else {
         onFechar();
       }
@@ -696,6 +802,46 @@ function ModalConciliarEstoque({ sugestoes, onFechar, onConciliado }: {
     }
   };
 
+  const linhaSugestao = (s: SugestaoConciliacaoEstoque, exata: boolean) => (
+    <div key={s.itemId}
+      className={`flex items-start gap-3 p-3 rounded-xl border ${exata ? 'border-success-ink/30 bg-success-tint/40' : 'border-border'}`}>
+      <input type="checkbox" className="mt-1 cursor-pointer" checked={selecionados.has(s.itemId)}
+        onChange={() => alternar(s.itemId)} aria-label={`Selecionar ID ${s.itemId}`} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[13px] font-semibold">
+          {s.cliente} <span className="text-text-faint font-normal">· {s.itemId}</span>
+        </div>
+        <div className="text-[12.5px] text-text-muted">Peça na auditoria: {s.peca || '—'}</div>
+        <div className="flex flex-col gap-1 mt-1.5">
+          {s.candidatos.map((c) => {
+            const marcado = escolhido[s.itemId] === c.idStock;
+            const texto = (
+              <>
+                <strong className="font-semibold text-text-muted">{c.idStock}</strong>
+                {' · '}{c.descricao || '(sem descrição)'}{c.marca ? ` (${c.marca})` : ''}
+                {c.dataRecebimento ? ` — recebido em ${c.dataRecebimento}` : ''}
+                {c.semData && (
+                  <span className="ml-1.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-warning-tint text-warning">
+                    sem data de recebimento
+                  </span>
+                )}
+              </>
+            );
+            return s.candidatos.length > 1 ? (
+              <label key={c.idStock} className="flex items-start gap-2 text-[12px] text-text-faint cursor-pointer">
+                <input type="radio" className="mt-0.5" name={`cand-${s.itemId}`} checked={marcado}
+                  onChange={() => setEscolhido((prev) => ({ ...prev, [s.itemId]: c.idStock }))} />
+                <span>{texto}</span>
+              </label>
+            ) : (
+              <div key={c.idStock} className="text-[12px] text-text-faint">No estoque: {texto}</div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-6">
       <div className="bg-surface rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-border">
@@ -704,8 +850,9 @@ function ModalConciliarEstoque({ sugestoes, onFechar, onConciliado }: {
             <PackageSearch className="w-[18px] h-[18px]" /> Conciliar com o estoque
           </h2>
           <p className="text-sm text-text-muted mt-1">
-            {exatas.length > 0 && `${exatas.length} item(ns) com match exato (pedido + ID) já vêm marcados. `}
-            {provaveis.length > 0 && `${provaveis.length} item(ns) batem só pelo nome do cliente — confira a peça antes de marcar.`}
+            Busca só pelo Item ID na planilha de estoque.
+            {exatas.length > 0 && ` ${exatas.length} com o ID da peça no estoque já vêm marcados e viram coletado.`}
+            {provaveis.length > 0 && ` ${provaveis.length} possível(is): se marcar, vão pra Validação de estoque pra conferir na prateleira.`}
           </p>
         </div>
         <div className="flex-1 overflow-auto custom-scrollbar px-6 py-3">
@@ -714,62 +861,29 @@ function ModalConciliarEstoque({ sugestoes, onFechar, onConciliado }: {
             {exatas.length > 0 && (
               <div className="flex flex-col gap-2.5">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-success-ink">
-                  Match exato · pedido + ID
+                  Match exato · ID da peça · vira coletado
                 </div>
-                {exatas.map((s) => (
-                  <label key={s.itemId}
-                    className="flex items-start gap-3 p-3 rounded-xl border border-success-ink/30 bg-success-tint/40 cursor-pointer">
-                    <input type="checkbox" className="mt-1" checked={selecionados.has(s.itemId)}
-                      onChange={() => alternar(s.itemId)} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[13px] font-semibold">
-                        {s.cliente} <span className="text-text-faint font-normal">· {s.itemId}</span>
-                      </div>
-                      <div className="text-[12.5px] text-text-muted">Peça na auditoria: {s.peca || '—'}</div>
-                      <div className="text-[12px] text-text-faint mt-1">
-                        No estoque: {s.candidatos.map((c, i) => (
-                          <span key={i}>
-                            {i > 0 && ' · '}{c.descricao || '(sem descrição)'}{c.marca ? ` (${c.marca})` : ''}
-                            {c.dataRecebimento ? ` — recebido em ${c.dataRecebimento}` : ''}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </label>
-                ))}
+                {exatas.map((s) => linhaSugestao(s, true))}
               </div>
             )}
             {provaveis.length > 0 && (
               <div className="flex flex-col gap-2.5">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-text-faint">
-                  Possível · só nome do cliente
+                  Possível · ID em outro formato · vai pra Validação de estoque
                 </div>
-                {provaveis.map((s) => (
-                  <label key={s.itemId}
-                    className="flex items-start gap-3 p-3 rounded-xl border border-border cursor-pointer">
-                    <input type="checkbox" className="mt-1" checked={selecionados.has(s.itemId)}
-                      onChange={() => alternar(s.itemId)} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[13px] font-semibold">
-                        {s.cliente} <span className="text-text-faint font-normal">· {s.itemId}</span>
-                      </div>
-                      <div className="text-[12.5px] text-text-muted">Peça na auditoria: {s.peca || '—'}</div>
-                      <div className="text-[12px] text-text-faint mt-1">
-                        No estoque: {s.candidatos.map((c, i) => (
-                          <span key={i}>
-                            {i > 0 && ' · '}{c.descricao || '(sem descrição)'}{c.marca ? ` (${c.marca})` : ''}
-                            {c.dataRecebimento ? ` — recebido em ${c.dataRecebimento}` : ''}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </label>
-                ))}
+                {provaveis.map((s) => linhaSugestao(s, false))}
               </div>
             )}
           </div>
         </div>
         <div className="px-6 py-4 border-t border-border flex items-center justify-end gap-2.5">
+          {selecionados.size > 0 && (
+            <span className="mr-auto text-[12px] text-text-muted">
+              {qtdColetado > 0 && `${qtdColetado} vira(m) coletado`}
+              {qtdColetado > 0 && qtdValidacao > 0 && ' · '}
+              {qtdValidacao > 0 && `${qtdValidacao} vai(vão) pra validação`}
+            </span>
+          )}
           <button onClick={onFechar} className="h-10 px-4 rounded-lg border border-border text-sm font-semibold">
             Cancelar
           </button>
