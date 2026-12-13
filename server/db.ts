@@ -21,10 +21,19 @@ export class SheetsIndisponivel extends Error {
 
 const SPREADSHEET_ID = process.env.SPREADSHEET_ID || '';
 const CLIENT_EMAIL = process.env.GOOGLE_CLIENT_EMAIL || '';
-const PRIVATE_KEY = (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n');
+
+function getPrivateKey(): string {
+  let key = process.env.GOOGLE_PRIVATE_KEY || '';
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n').replace(/\\\\n/g, '\n').trim();
+}
+
+const PRIVATE_KEY = getPrivateKey();
 const API_KEY = process.env.GOOGLE_API_KEY || '';
 
-const temServiceAccount = Boolean(CLIENT_EMAIL && PRIVATE_KEY);
+const temServiceAccount = Boolean(CLIENT_EMAIL && PRIVATE_KEY && PRIVATE_KEY.includes('BEGIN PRIVATE KEY'));
 
 let clienteSheets: any = null;
 
@@ -34,19 +43,24 @@ function sheets() {
     throw new SheetsIndisponivel('SPREADSHEET_ID não configurado no .env');
   }
   if (temServiceAccount) {
-    const auth = new google.auth.JWT({
-      email: CLIENT_EMAIL,
-      key: PRIVATE_KEY,
-      scopes: ['https://www.googleapis.com/auth/spreadsheets'],
-    });
-    clienteSheets = google.sheets({ version: 'v4', auth });
-  } else if (API_KEY) {
+    try {
+      const auth = new google.auth.JWT({
+        email: CLIENT_EMAIL,
+        key: PRIVATE_KEY,
+        scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+      });
+      clienteSheets = google.sheets({ version: 'v4', auth });
+    } catch (err: any) {
+      console.warn(`[db] Aviso: GOOGLE_PRIVATE_KEY inválida ou mal formatada (${err?.message}). Usando API Key ou modo sem escrita.`);
+    }
+  }
+  if (!clienteSheets && API_KEY) {
     // API Key lê, mas não escreve. Serve para o app subir e mostrar dados;
     // qualquer gravação vai falhar com mensagem explícita (ver exigirEscrita).
     clienteSheets = google.sheets({ version: 'v4', auth: API_KEY });
-  } else {
+  } else if (!clienteSheets) {
     throw new SheetsIndisponivel(
-      'Sem credenciais: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY (Service Account) no .env',
+      'Sem credenciais válidas: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY (Service Account) ou GOOGLE_API_KEY no .env',
     );
   }
   return clienteSheets;

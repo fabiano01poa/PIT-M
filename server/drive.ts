@@ -15,8 +15,16 @@
  */
 import { google } from 'googleapis';
 
+function getPrivateKey(): string {
+  let key = process.env.GOOGLE_PRIVATE_KEY || '';
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n').replace(/\\\\n/g, '\n').trim();
+}
+
 const CLIENT_EMAIL = process.env.GOOGLE_CLIENT_EMAIL || '';
-const PRIVATE_KEY = (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n');
+const PRIVATE_KEY = getPrivateKey();
 const PASTA_ETIQUETAS_ID = process.env.DRIVE_PASTA_ETIQUETAS_ID || '';
 // Pasta separada da de Etiquetagem: recebe anexos de NF/CSV do fluxo MECANILOG
 // (ver registrarChegadaMecanilog em service.ts). Nome de arquivo arbitrário
@@ -30,13 +38,17 @@ let clienteDrive: any = null;
 
 function drive() {
   if (clienteDrive) return clienteDrive;
-  if (!CLIENT_EMAIL || !PRIVATE_KEY) {
-    throw new Error('Sem credenciais: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY (Service Account) no .env');
+  if (!CLIENT_EMAIL || !PRIVATE_KEY || !PRIVATE_KEY.includes('BEGIN PRIVATE KEY')) {
+    throw new Error('Sem credenciais de Service Account válidas: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY no .env');
   }
-  const auth = new google.auth.JWT({
-    email: CLIENT_EMAIL, key: PRIVATE_KEY, scopes: ['https://www.googleapis.com/auth/drive'],
-  });
-  clienteDrive = google.drive({ version: 'v3', auth });
+  try {
+    const auth = new google.auth.JWT({
+      email: CLIENT_EMAIL, key: PRIVATE_KEY, scopes: ['https://www.googleapis.com/auth/drive'],
+    });
+    clienteDrive = google.drive({ version: 'v3', auth });
+  } catch (err: any) {
+    throw new Error(`Falha ao inicializar autenticação do Drive (chave privada inválida?): ${err?.message}`);
+  }
   return clienteDrive;
 }
 

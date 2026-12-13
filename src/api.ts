@@ -143,8 +143,6 @@ export const Api = {
     chamar('POST', '/rota-do-dia/auditoria/validar-estoque', { itemId, observacao }),
   excluirItemDaOperacao: (itemId: string, destino: DestinoExclusao, observacao?: string) =>
     chamar('POST', '/rota-do-dia/item/excluir', { itemId, destino, observacao }),
-  excluirItensDaOperacao: (itemIds: string[], destino: DestinoExclusao, observacao?: string) =>
-    chamar('POST', '/rota-do-dia/item/excluir-lote', { itemIds, destino, observacao }),
   listarValidacoesEstoque: (praca: string) => chamar('GET', `/validacao-estoque${query({ praca })}`),
   confirmarPecaNoEstoque: (validacaoId: string, observacao?: string) =>
     chamar('POST', `/validacao-estoque/${validacaoId}/encontrado`, { observacao }),
@@ -194,8 +192,8 @@ export const Api = {
   comparativoTrimestral: () => chamar('GET', '/dashboard/comparativo-trimestral'),
   sugerirConciliacaoEstoque: (praca: string) =>
     chamar('GET', `/rota-do-dia/auditoria/sugerir-conciliacao-estoque${query({ praca })}`),
-  conciliarEstoqueAuditoria: (itens: { itemId: string; idStock: string }[]) =>
-    chamar('POST', '/rota-do-dia/auditoria/conciliar-estoque', { itens }),
+  conciliarEstoqueAuditoria: (itemIds: string[]) =>
+    chamar('POST', '/rota-do-dia/auditoria/conciliar-estoque', { itemIds }),
   lalamovePendentes: () => chamar('GET', '/dashboard/lalamove-pendentes'),
   registrarDespachoLalamove: (paradaIds: string[], valorTotal: number, codigo: string) =>
     chamar('POST', '/dashboard/lalamove-despacho', { paradaIds, valorTotal, codigo }),

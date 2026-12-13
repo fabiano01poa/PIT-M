@@ -25,8 +25,16 @@ import { calcularProximoId } from './db';
 import { escaparTextoSheets, montarLinhaPorCabecalho } from './regras';
 import { CABECALHO_ESTOQUE_EXTERNO, META_ID_STOCK_GENERICO } from './schema';
 
+function getPrivateKey(): string {
+  let key = process.env.GOOGLE_PRIVATE_KEY || '';
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n').replace(/\\\\n/g, '\n').trim();
+}
+
 const CLIENT_EMAIL = process.env.GOOGLE_CLIENT_EMAIL || '';
-const PRIVATE_KEY = (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n');
+const PRIVATE_KEY = getPrivateKey();
 const SPREADSHEET_ID = process.env.SPREADSHEET_ESTOQUE_ID || '';
 // gid da aba, tirado da URL que a operação usa pra abrir a planilha — a API
 // de leitura pede o TÍTULO da aba, não o gid, então resolvemos um pelo
@@ -45,13 +53,17 @@ export type LinhaEstoque = {
 let clienteSheets: any = null;
 function sheets() {
   if (clienteSheets) return clienteSheets;
-  if (!CLIENT_EMAIL || !PRIVATE_KEY) {
-    throw new Error('Sem credenciais: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY (Service Account) no .env');
+  if (!CLIENT_EMAIL || !PRIVATE_KEY || !PRIVATE_KEY.includes('BEGIN PRIVATE KEY')) {
+    throw new Error('Sem credenciais de Service Account válidas: defina GOOGLE_CLIENT_EMAIL e GOOGLE_PRIVATE_KEY no .env');
   }
-  const auth = new google.auth.JWT({
-    email: CLIENT_EMAIL, key: PRIVATE_KEY, scopes: ['https://www.googleapis.com/auth/spreadsheets'],
-  });
-  clienteSheets = google.sheets({ version: 'v4', auth });
+  try {
+    const auth = new google.auth.JWT({
+      email: CLIENT_EMAIL, key: PRIVATE_KEY, scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    });
+    clienteSheets = google.sheets({ version: 'v4', auth });
+  } catch (err: any) {
+    throw new Error(`Falha ao inicializar autenticação do estoque externo (chave privada inválida?): ${err?.message}`);
+  }
   return clienteSheets;
 }
 

@@ -217,83 +217,68 @@ test('lembretesAbertosDoClienteEm: mais de um lembrete do mesmo cliente vem orde
 });
 
 // sugerirConciliacaoEstoque: Auditoria x planilha de estoque (fora do PIT-M).
-// Match SÓ pelo Item ID: EXATA quando o ID da peça no ID STOCK (depois do
-// último hífen) = item_id, com ou sem o mesmo pedido;
-// PROVAVEL quando o item_id aparece em outra posição do ID STOCK,
-// recebido de 2 dias antes até 30 dias depois da solicitação. Nome de
-// cliente não conta mais.
+// A coluna ID STOCK da planilha de estoque é `{pedido}-{item_id}` quando
+// preenchida a partir de um pedido do PIT-M — match exato quando bate.
+// Sem isso (convenção antiga, ou pedido vazio), cai no fallback por nome de
+// cliente dentro de uma janela de dias em volta da solicitação.
 const itemAguardando = {
-  itemId: 'ID12345', cliente: 'Oficina Boa Vista', peca: 'Pastilha de freio', dataSolicitacao: '10/08/2026',
-  pedido: '970387149',
+  itemId: 'ID1', cliente: 'Oficina Boa Vista', peca: 'Pastilha de freio', dataSolicitacao: '10/08/2026',
+  pedido: '',
 };
-const linhaEstoque = (idStock: string, dataRecebimento = '15/08/2026', cliente = 'Oficina Boa Vista') => ({
-  idStock, descricao: 'PASTILHA FREIO DIANT', codigo: 'PD1', marca: 'COBREQ', cliente, dataRecebimento,
-});
 
-test('sugerirConciliacaoEstoque: ID STOCK = pedido-item_id — EXATA, mesmo com cliente e data diferentes', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('970387149-ID12345', '01/01/2020', 'Outro Nome')]);
+test('sugerirConciliacaoEstoque: ID STOCK bate pedido-item_id exato — confianca EXATA, nao passa pelo fallback de nome', () => {
+  const item = { ...itemAguardando, pedido: '970387149' };
+  const estoque = [{ idStock: '970387149-ID1', descricao: 'PASTILHA FREIO DIANT', codigo: 'PD1', marca: 'COBREQ',
+    cliente: 'Nome Bem Diferente', dataRecebimento: '01/01/2020' }];
+  const r = sugerirConciliacaoEstoque([item], estoque);
   assert.equal(r.length, 1);
   assert.equal(r[0].confianca, 'EXATA');
-  assert.equal(r[0].candidatos[0].idStock, '970387149-ID12345');
+  assert.equal(r[0].candidatos.length, 1);
+  assert.equal(r[0].candidatos[0].idStock, '970387149-ID1');
 });
 
-test('sugerirConciliacaoEstoque: EXATA ignora caixa e espaços no ID STOCK', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque(' 970387149 - id12345 ')]);
-  assert.equal(r[0]?.confianca, 'EXATA');
-});
-
-test('sugerirConciliacaoEstoque: mesmo cliente com outra peça (sem o item_id) NAO entra mais', () => {
-  assert.deepEqual(sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('OUTRO-ID', '12/08/2026')]), []);
-});
-
-test('sugerirConciliacaoEstoque: item_id em outro formato dentro da janela — PROVAVEL', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('X/ID12345/Y', '20/08/2026', 'Nome Diferente')]);
+test('sugerirConciliacaoEstoque: pedido-item_id nao bate — cai no fallback por nome, confianca PROVAVEL', () => {
+  const item = { ...itemAguardando, pedido: '970387149' };
+  const estoque = [{ idStock: 'OUTRO-ID', descricao: 'PASTILHA FREIO DIANT', codigo: 'PD1', marca: 'COBREQ',
+    cliente: 'Oficina Boa Vista', dataRecebimento: '05/08/2026' }];
+  const r = sugerirConciliacaoEstoque([item], estoque);
   assert.equal(r.length, 1);
   assert.equal(r[0].confianca, 'PROVAVEL');
-  assert.equal(r[0].candidatos[0].semData, false);
 });
 
-test('sugerirConciliacaoEstoque: pedido diferente, ID da peça (depois do hífen) igual — EXATA, sem janela de datas', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('111-ID12345', '01/01/2020')]);
-  assert.equal(r[0]?.confianca, 'EXATA');
+test('sugerirConciliacaoEstoque: cliente com entrada de estoque na janela de dias entra como candidato', () => {
+  const estoque = [{ idStock: 'S1', descricao: 'PASTILHA FREIO DIANT', codigo: 'PD1', marca: 'COBREQ',
+    cliente: 'Oficina Boa Vista', dataRecebimento: '05/08/2026' }];
+  const r = sugerirConciliacaoEstoque([itemAguardando], estoque);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].itemId, 'ID1');
+  assert.equal(r[0].confianca, 'PROVAVEL');
+  assert.equal(r[0].candidatos.length, 1);
+  assert.equal(r[0].candidatos[0].idStock, 'S1');
 });
 
-test('sugerirConciliacaoEstoque: várias linhas com o mesmo ID da peça — a que bate o pedido vem primeiro', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando],
-    [linhaEstoque('111-ID12345'), linhaEstoque('970387149-ID12345')]);
-  assert.equal(r[0]?.confianca, 'EXATA');
-  assert.equal(r[0].candidatos[0].idStock, '970387149-ID12345');
-  assert.equal(r[0].candidatos.length, 2);
+test('sugerirConciliacaoEstoque: ignora acento e caixa no nome do cliente', () => {
+  const estoque = [{ idStock: 'S1', descricao: 'PASTILHA', codigo: '', marca: '',
+    cliente: 'OFICINA BOA VISTA', dataRecebimento: '05/08/2026' }];
+  const r = sugerirConciliacaoEstoque([itemAguardando], estoque);
+  assert.equal(r.length, 1);
 });
 
-test('sugerirConciliacaoEstoque: item_id no meio do ID STOCK (fora do padrão) — PROVAVEL', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('ID12345-REC')]);
-  assert.equal(r[0]?.confianca, 'PROVAVEL');
+test('sugerirConciliacaoEstoque: cliente diferente nao entra', () => {
+  const estoque = [{ idStock: 'S1', descricao: 'PASTILHA', codigo: '', marca: '',
+    cliente: 'Outra Oficina', dataRecebimento: '05/08/2026' }];
+  assert.deepEqual(sugerirConciliacaoEstoque([itemAguardando], estoque), []);
 });
 
-test('sugerirConciliacaoEstoque: item_id só como parte de outro número NAO entra', () => {
-  assert.deepEqual(sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('970387149-ID123456')]), []);
+test('sugerirConciliacaoEstoque: entrada de estoque fora da janela de ~90 dias nao entra', () => {
+  const estoque = [{ idStock: 'S1', descricao: 'PASTILHA', codigo: '', marca: '',
+    cliente: 'Oficina Boa Vista', dataRecebimento: '01/01/2026' }];
+  assert.deepEqual(sugerirConciliacaoEstoque([itemAguardando], estoque), []);
 });
 
-test('sugerirConciliacaoEstoque: PROVAVEL só na janela de 2 dias antes até 30 dias depois da solicitação', () => {
-  const dentro = ['08/08/2026', '10/08/2026', '09/09/2026'];
-  const fora = ['07/08/2026', '10/09/2026', '01/01/2026'];
-  for (const d of dentro) assert.equal(sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('ID12345-REC', d)]).length, 1, d);
-  for (const d of fora) assert.equal(sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('ID12345-REC', d)]).length, 0, d);
-});
-
-test('sugerirConciliacaoEstoque: data de recebimento ilegível entra como PROVAVEL marcada semData', () => {
-  const r = sugerirConciliacaoEstoque([itemAguardando], [linhaEstoque('ID12345-REC', '15-08-26')]);
-  assert.equal(r[0]?.confianca, 'PROVAVEL');
-  assert.equal(r[0].candidatos[0].semData, true);
-});
-
-test('sugerirConciliacaoEstoque: item_id curto não entra (evita bater por acaso)', () => {
-  const item = { ...itemAguardando, itemId: '12', pedido: '' };
-  assert.deepEqual(sugerirConciliacaoEstoque([item], [linhaEstoque('500-12')]), []);
-});
-
-test('sugerirConciliacaoEstoque: sem pedido, ID STOCK igual ao item_id — EXATA', () => {
-  const r = sugerirConciliacaoEstoque([{ ...itemAguardando, pedido: '' }], [linhaEstoque('ID12345')]);
-  assert.equal(r[0]?.confianca, 'EXATA');
+test('sugerirConciliacaoEstoque: sem data de um dos lados entra mesmo assim (melhor sobrar pra revisao humana)', () => {
+  const estoque = [{ idStock: 'S1', descricao: 'PASTILHA', codigo: '', marca: '',
+    cliente: 'Oficina Boa Vista', dataRecebimento: '' }];
+  const r = sugerirConciliacaoEstoque([itemAguardando], estoque);
+  assert.equal(r.length, 1);
 });

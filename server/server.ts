@@ -26,7 +26,7 @@ import {
   atualizarFornecedor, atualizarTarifa, criarFornecedor, criarTarifa,
   confirmarRotasLalamove, cancelarValidacaoEstoque, conciliarEstoqueAuditoria, confirmarPecaNoEstoque,
   enviarItemParaValidacaoEstoque,
-  enviarValidacaoParaQuarentena, excluirItemDaOperacao, excluirItensDaOperacao, listarValidacoesEstoque, sugerirConciliacaoEstoqueAuditoria,
+  enviarValidacaoParaQuarentena, excluirItemDaOperacao, listarValidacoesEstoque, sugerirConciliacaoEstoqueAuditoria,
   editarEnderecoFornecedor, editarEnderecoItem,
   criarCardQuarentena, criarCardQuarentenaFornecedor, criarCorridaLalamoveAvulsa, decidirSolicitacaoAcesso, descartarPendentes,
   buscarRotasPorIdOuCliente, editarValorCorridaLalamoveConfirmada,
@@ -494,40 +494,20 @@ async function startServer() {
     res.json({ success: true, ...(await excluirItemDaOperacao(itemId, destino, req.sessao!.usuario_id, observacao)) });
   }));
 
-  // Exclusão em lote (checkbox na auditoria): mesmos 3 desfechos do excluir
-  // individual, gravados de uma vez — ver excluirItensDaOperacao.
-  app.post('/api/rota-do-dia/item/excluir-lote', requirePermissao('rota'), rota(async (req, res) => {
-    const { itemIds, destino, observacao } = req.body || {};
-    if (!Array.isArray(itemIds) || !itemIds.length) {
-      return res.status(400).json({ success: false, error: 'itemIds (lista) é obrigatório' });
-    }
-    if (itemIds.length > 500) return res.status(400).json({ success: false, error: 'Máximo de 500 IDs por vez.' });
-    if (destino !== 'CANCELADO' && destino !== 'ESTOQUE' && destino !== 'CLIENTE_MANTEVE_PECA') {
-      return res.status(400).json({ success: false, error: 'destino deve ser CANCELADO, ESTOQUE ou CLIENTE_MANTEVE_PECA' });
-    }
-    res.json({ success: true, ...(await excluirItensDaOperacao(itemIds, destino, req.sessao!.usuario_id, observacao)) });
-  }));
-
   // Sugestão de conciliação com a planilha de estoque da operação (fora do
-  // PIT-M): quais itens aguardando auditoria já aparecem lá pelo Item ID.
-  // Só sugere — a tela decide o que confirmar.
+  // PIT-M): quais itens aguardando auditoria já têm uma entrada de estoque
+  // do mesmo cliente. Só sugere — a tela decide o que confirmar.
   app.get('/api/rota-do-dia/auditoria/sugerir-conciliacao-estoque', requirePermissao('rota'), rota(async (req, res) => {
     const data = await sugerirConciliacaoEstoqueAuditoria(req.query.praca ? String(req.query.praca) : undefined);
     res.json({ success: true, data });
   }));
   // Aplica a conciliação nos itens que a revisão confirmou.
   app.post('/api/rota-do-dia/auditoria/conciliar-estoque', requirePermissao('rota'), rota(async (req, res) => {
-    // Formato novo: itens = [{ itemId, idStock }] (o ID STOCK escolhido na
-    // revisão). itemIds (só os IDs) continua aceito — usa o 1º candidato.
-    const { itens, itemIds } = req.body || {};
-    const selecao: { itemId: string; idStock?: string }[] = Array.isArray(itens)
-      ? itens.filter((i: any) => i && i.itemId).map((i: any) => ({
-        itemId: String(i.itemId), idStock: i.idStock ? String(i.idStock) : undefined }))
-      : Array.isArray(itemIds) ? itemIds.filter(Boolean).map((itemId: any) => ({ itemId: String(itemId) })) : [];
-    if (!selecao.length) {
-      return res.status(400).json({ success: false, error: 'itens (lista de { itemId, idStock }) é obrigatório' });
+    const { itemIds } = req.body || {};
+    if (!Array.isArray(itemIds) || !itemIds.length) {
+      return res.status(400).json({ success: false, error: 'itemIds (lista) é obrigatório' });
     }
-    const data = await conciliarEstoqueAuditoria(selecao, req.sessao!.usuario_id);
+    const data = await conciliarEstoqueAuditoria(itemIds, req.sessao!.usuario_id);
     res.json({ success: true, data });
   }));
 

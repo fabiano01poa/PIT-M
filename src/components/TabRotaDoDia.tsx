@@ -14,6 +14,7 @@ import { formatarData } from '../utils/datas';
 import { sugerirOrdemPorEndereco } from '../utils/roteirizacao';
 import { DatePicker } from './DatePicker';
 import { Header } from './Header';
+import { ModalAlterarModal } from './ModalAlterarModal';
 import { ModalEditarEndereco } from './ModalEditarEndereco';
 import { ModalEditarEnderecoFornecedor } from './ModalEditarEnderecoFornecedor';
 import { ModalEnviarQuarentena } from './ModalEnviarQuarentena';
@@ -53,6 +54,7 @@ export function PainelRotaDoDia({ praca, tipoRota, provedor, sinalRecarregar, ao
   const [salvando, setSalvando] = useState(false);
   const [alvoQuarentena, setAlvoQuarentena] = useState<ItemRota | null>(null);
   const [alvoExclusao, setAlvoExclusao] = useState<ItemRota | null>(null);
+  const [alvoModal, setAlvoModal] = useState<ItemRota | null>(null);
   const [alvoEndereco, setAlvoEndereco] = useState<ItemRota | null>(null);
   const [alvoEnderecoFornecedor, setAlvoEnderecoFornecedor] = useState<ItemRota | null>(null);
   const [confirmandoDescarte, setConfirmandoDescarte] = useState(false);
@@ -74,31 +76,6 @@ export function PainelRotaDoDia({ praca, tipoRota, provedor, sinalRecarregar, ao
   useEffect(() => {
     if (erro || sucesso) avisoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [erro, sucesso]);
-
-  // Troca de modal (Carro ⇄ Moto) num clique só: a tela muda na hora e a
-  // gravação vai atrás. Clicar de novo troca de novo. As gravações do MESMO
-  // item entram numa fila (uma espera a anterior) pra ordem final no banco ser
-  // sempre a do último clique. Se uma falhar, recarrega a rota pra tela voltar
-  // a mostrar o que está gravado de verdade e avisa o erro.
-  const filaModal = useRef(new Map<string, Promise<unknown>>());
-  const trocarModal = (item: ItemRota) => {
-    const novo: 'CARRO' | 'MOTO' = item.modal === 'CARRO' ? 'MOTO' : 'CARRO';
-    setErro('');
-    setSucesso('');
-    setItens((atual) => atual.map((i) => (i.itemId === item.itemId ? { ...i, modal: novo } : i)));
-    const anterior = filaModal.current.get(item.itemId) || Promise.resolve();
-    const proxima = anterior.then(() => (tipoRota === 'FORNECEDOR'
-      ? Api.alterarModalDevolucao(item.itemId, novo)
-      : Api.alterarModalItem(item.itemId, novo)));
-    const comTratamento = proxima.catch((err: any) => {
-      setErro(`Não foi possível trocar o modal do ID ${item.itemId}: ${err?.message || 'erro desconhecido'}`);
-      carregar();
-    });
-    filaModal.current.set(item.itemId, comTratamento);
-    comTratamento.finally(() => {
-      if (filaModal.current.get(item.itemId) === comTratamento) filaModal.current.delete(item.itemId);
-    });
-  };
 
   const carregar = useCallback(async () => {
     const meuId = ++requestId.current;
@@ -281,7 +258,7 @@ export function PainelRotaDoDia({ praca, tipoRota, provedor, sinalRecarregar, ao
                   <div className="text-[15px] font-bold">{item.cliente}</div>
                   <div className="text-[13px] text-text-muted mt-0.5">{item.endereco}</div>
                 </div>
-                <button onClick={() => trocarModal(item)} aria-label={`Trocar o modal do ID ${item.itemId} (agora ${item.modal === 'CARRO' ? 'Carro' : 'Moto'})`}
+                <button onClick={() => setAlvoModal(item)} aria-label={`Alterar o modal do ID ${item.itemId}`}
                   className={`h-10 px-3.5 rounded-[10px] text-[13px] font-bold flex-shrink-0 ${
                     item.modal === 'CARRO' ? 'bg-primary-tint text-primary' : 'bg-success-tint text-success'}`}>
                   {item.modal === 'CARRO' ? 'Carro' : 'Moto'}
@@ -386,12 +363,10 @@ export function PainelRotaDoDia({ praca, tipoRota, provedor, sinalRecarregar, ao
                     <td className="px-3 py-3.5 text-[13px] text-text-muted max-w-[280px] truncate">{item.endereco}</td>
                     <td className="px-3 py-3.5 text-[13px] text-text-muted max-w-[220px] truncate">{[item.peca, item.marca].filter(Boolean).join(' ')}</td>
                     <td className="px-3 py-3.5">
-                      {/* Um clique troca Carro ⇄ Moto na hora (ver trocarModal) —
-                          é o caminho de correção da classificação automática,
-                          que nunca vai acertar 100% dos nomes de peça. */}
-                      <button onClick={() => trocarModal(item)} title={tipoRota === 'FORNECEDOR'
-                        ? 'Clique para trocar Carro ⇄ Moto'
-                        : 'Clique para trocar Carro ⇄ Moto (a peça fica decidida pras próximas importações)'}
+                      {/* Clicar no modal pede confirmação e troca — é o caminho
+                          de correção da classificação automática, que nunca vai
+                          acertar 100% dos nomes de peça. */}
+                      <button onClick={() => setAlvoModal(item)} title="Clique para alterar o modal"
                         className={`inline-flex items-center gap-1 text-[11.5px] font-bold px-2.5 py-1 rounded-full hover:ring-2 hover:ring-border ${
                           item.modal === 'CARRO' ? 'bg-primary-tint text-primary' : 'bg-success-tint text-success'
                         }`}>
@@ -513,6 +488,17 @@ export function PainelRotaDoDia({ praca, tipoRota, provedor, sinalRecarregar, ao
             setAlvoExclusao(null);
             carregar();
             aoMudar();
+          }}
+        />
+      )}
+      {alvoModal && (
+        <ModalAlterarModal
+          item={alvoModal} tipoRota={tipoRota}
+          onFechar={() => setAlvoModal(null)}
+          onAlterado={() => {
+            setAlvoModal(null);
+            setSucesso(tipoRota === 'FORNECEDOR' ? 'Modal alterado.' : 'Modal alterado. Essa peça já fica decidida pras próximas importações.');
+            carregar();
           }}
         />
       )}
