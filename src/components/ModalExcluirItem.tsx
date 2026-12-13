@@ -16,13 +16,18 @@ import { DestinoExclusao } from '../types';
  */
 
 interface Props {
-  item: { itemId: string; cliente: string };
+  /** 1 ID (lixeira da linha) ou vários (seleção com checkbox — grava em lote). */
+  item?: { itemId: string; cliente: string };
+  itens?: { itemId: string; cliente: string }[];
   origem: 'AUDITORIA' | 'ROTA';
   onFechar: () => void;
-  onExcluido: (destino: DestinoExclusao) => void;
+  /** `excluidos`: IDs que saíram de fato (no lote, algum pode falhar sozinho). */
+  onExcluido: (destino: DestinoExclusao, excluidos: string[]) => void;
 }
 
-export function ModalExcluirItem({ item, origem, onFechar, onExcluido }: Props) {
+export function ModalExcluirItem({ item, itens, origem, onFechar, onExcluido }: Props) {
+  const lista = itens?.length ? itens : item ? [item] : [];
+  const emLote = lista.length > 1;
   const [destino, setDestino] = useState<DestinoExclusao>('CANCELADO');
   const [observacao, setObservacao] = useState('');
   const [excluindo, setExcluindo] = useState(false);
@@ -32,8 +37,23 @@ export function ModalExcluirItem({ item, origem, onFechar, onExcluido }: Props) 
     setExcluindo(true);
     setErro('');
     try {
-      await Api.excluirItemDaOperacao(item.itemId, destino, observacao);
-      onExcluido(destino);
+      if (!emLote) {
+        await Api.excluirItemDaOperacao(lista[0].itemId, destino, observacao);
+        onExcluido(destino, [lista[0].itemId]);
+        return;
+      }
+      const r: any = await Api.excluirItensDaOperacao(lista.map((i) => i.itemId), destino, observacao);
+      const resultados: { itemId: string; ok: boolean; erro?: string }[] = r.resultados || [];
+      const ok = resultados.filter((x) => x.ok).map((x) => x.itemId);
+      const falhas = resultados.filter((x) => !x.ok);
+      if (falhas.length) {
+        // Quem saiu já saiu — avisa a tela, mas deixa o modal aberto mostrando o que não foi.
+        if (ok.length) onExcluido(destino, ok);
+        setErro(`${ok.length} excluído(s). ${falhas.length} não saíram: `
+          + falhas.map((f) => `${f.itemId} (${f.erro || 'erro'})`).join('; '));
+        return;
+      }
+      onExcluido(destino, ok);
     } catch (err: any) {
       setErro(err?.message || 'Erro ao excluir o ID.');
     } finally {
@@ -46,11 +66,15 @@ export function ModalExcluirItem({ item, origem, onFechar, onExcluido }: Props) 
       <div className="bg-surface rounded-2xl w-full max-w-md border border-border p-6">
         <h2 className="font-display text-lg font-bold mb-1 flex items-center gap-2">
           <Trash2 className="w-[18px] h-[18px] text-danger" />
-          Excluir ID {origem === 'AUDITORIA' ? 'da auditoria' : 'da rota'}
+          {emLote ? `Excluir ${lista.length} IDs` : 'Excluir ID'} {origem === 'AUDITORIA' ? 'da auditoria' : 'da rota'}
         </h2>
-        <p className="text-sm text-text-muted mb-4">{item.itemId} · {item.cliente}</p>
+        <p className="text-sm text-text-muted mb-4 max-h-16 overflow-auto custom-scrollbar">
+          {emLote
+            ? lista.map((i) => i.itemId).join(', ')
+            : `${lista[0]?.itemId} · ${lista[0]?.cliente}`}
+        </p>
 
-        <p className="text-sm font-semibold mb-2">Por que esse ID está saindo?</p>
+        <p className="text-sm font-semibold mb-2">{emLote ? 'Por que esses IDs estão saindo? (vale pra todos)' : 'Por que esse ID está saindo?'}</p>
         <div className="flex flex-col gap-2 mb-4">
           <Opcao
             valor="CANCELADO" atual={destino} aoEscolher={setDestino}
@@ -80,7 +104,7 @@ export function ModalExcluirItem({ item, origem, onFechar, onExcluido }: Props) 
 
         {(destino === 'CANCELADO' || destino === 'CLIENTE_MANTEVE_PECA') && (
           <p className="text-[12.5px] text-text-muted mb-4">
-            Fica gravado quem excluiu e quando. Se a extração seguinte trouxer esse ID de novo, ele volta pra auditoria normalmente.
+            Fica gravado quem excluiu e quando. Se a extração seguinte trouxer {emLote ? 'algum desses IDs' : 'esse ID'} de novo, ele volta pra auditoria normalmente.
           </p>
         )}
 
@@ -93,7 +117,7 @@ export function ModalExcluirItem({ item, origem, onFechar, onExcluido }: Props) 
           </button>
           <button onClick={excluir} disabled={excluindo}
             className="h-10 px-4 rounded-lg bg-danger text-white text-sm font-bold disabled:opacity-60">
-            {excluindo ? 'Excluindo...' : 'Excluir ID'}
+            {excluindo ? 'Excluindo...' : emLote ? `Excluir ${lista.length} IDs` : 'Excluir ID'}
           </button>
         </div>
       </div>

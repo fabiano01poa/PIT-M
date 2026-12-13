@@ -416,9 +416,10 @@ function Operacao() {
         <p>
           <strong>Conciliação com o estoque</strong> (<Codigo>sugerirConciliacaoEstoqueAuditoria</Codigo> /
           <Codigo> conciliarEstoqueAuditoria</Codigo>): lê a planilha de estoque externa e sugere itens da auditoria
-          que já estão fisicamente lá. O match é <strong>por nome de cliente</strong> (não há ID em comum) — e por ID
-          STOCK (pedido-item_id) como match exato quando existe. A pessoa confirma a lista; cada item confirmado segue
-          o mesmo caminho de "Excluir → já está no estoque". Erro num item não derruba os outros.
+          que já aparecem lá. O match é <strong>só pelo Item ID</strong>: <strong>exato</strong> quando o ID da peça no ID STOCK (depois do último hífen) é o item_id, com ou sem o mesmo pedido (confirmar = mesmo caminho de "Excluir → já está no estoque", gravando o ID STOCK usado);
+          <strong>possível</strong> quando o item_id aparece no ID STOCK em outro formato, recebido de 2 dias antes até
+          30 dias depois da solicitação (confirmar = abre card de Validação estoque, nunca baixa direto). No POST o
+          backend recalcula as sugestões e decide o desfecho — não confia na tela. Erro num item não derruba os outros.
         </p>
       </SubSecao>
 

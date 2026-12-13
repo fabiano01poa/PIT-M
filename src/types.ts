@@ -343,14 +343,20 @@ export interface CandidatoEstoque {
   descricao: string;
   marca: string;
   dataRecebimento: string;
+  /** Data de recebimento vazia ou ilegível na planilha — entrou sem o filtro de janela de dias. */
+  semData?: boolean;
 }
 
-/** 1 sugestão de conciliação — item da auditoria + possíveis entradas de estoque do mesmo cliente. */
+/** 1 sugestão de conciliação — item da auditoria + entradas de estoque que batem pelo Item ID. */
 export interface SugestaoConciliacaoEstoque {
   itemId: string;
   cliente: string;
   peca: string;
-  /** EXATA: ID STOCK bateu por pedido-item_id, mesmo pedido/item. PROVAVEL: só nome do cliente dentro da janela de dias. */
+  /**
+   * EXATA: o ID da peça no ID STOCK (depois do último hífen) = item_id, com ou sem o mesmo pedido → confirmar vira COLETADO.
+   * PROVAVEL: o item_id aparece no ID STOCK em outro formato (recebido de 2 dias antes até 30 dias
+   * depois da solicitação) → confirmar abre card de Validação de estoque, pra conferir na prateleira.
+   */
   confianca: 'EXATA' | 'PROVAVEL';
   candidatos: CandidatoEstoque[];
 }
